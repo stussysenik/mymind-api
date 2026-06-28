@@ -1,0 +1,25 @@
+{
+  "name": "@mymind/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "module": "src/index.ts",
+  "description": "Shared data backend for the mymind constellation — Elysia + SurrealDB. Single source of truth all stack repos consume over Eden (TS) / OpenAPI (Swift, PHP).",
+  "scripts": {
+    "dev": "bun run --watch src/index.ts",
+    "start": "bun run src/index.ts",
+    "schema": "surreal import --endpoint \"${SURREAL_URL%/rpc}\" --ns \"$SURREAL_NS\" --db \"$SURREAL_DB\" --token \"$SURREAL_TOKEN\" src/schema.surql",
+    "import": "bun run scripts/import-from-supabase.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@elysiajs/eden": "^1.3.0",
+    "@elysiajs/openapi": "^1.3.0",
+    "elysia": "^1.3.0",
+    "surrealdb": "^2.0.4"
+  },
+  "devDependencies": {
+    "bun-types": "latest",
+    "typescript": "^5.8.0"
+  }
+}
