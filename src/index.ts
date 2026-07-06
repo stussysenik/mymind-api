@@ -1,27 +1,20 @@
-import { Elysia } from 'elysia'
-import { openapi } from '@elysiajs/openapi'
-import { cards } from './routes/cards'
-import { search } from './routes/search'
-import { graph } from './routes/graph'
+import { app } from './app'
+import { sweepPending } from './enrich/queue'
 
-// mymind-api — the single shared data backend for the whole constellation.
-// TS stacks consume it type-safely via Eden (see ./client); Swift and Laravel/PHP
-// consume the OpenAPI document served at /openapi. One contract, every language.
+// Runtime entry — `bun run src/index.ts`. The bootstrap (Bun's `import.meta.main`
+// guard, `process.env`, the crash-recovery sweep) lives ONLY here so it never
+// reaches Eden clients, which import the pure `App` type from ./app via ./client.
 
-export const app = new Elysia()
-  .use(openapi({
-    documentation: {
-      info: { title: 'mymind-api', version: '0.1.0', description: 'Shared data spine for the mymind constellation.' }
-    }
-  }))
-  .get('/health', () => ({ status: 'ok' }))
-  .group('/v1', (a) => a.use(cards).use(search).use(graph))
-
-// Eden consumers import this type; it never ships JS, only the inferred contract.
-export type App = typeof app
+export { app } from './app'
+export type { App } from './app'
 
 if (import.meta.main) {
   const port = Number(process.env.PORT ?? 3000)
   app.listen(port)
   console.log(`mymind-api → http://localhost:${port}  (docs: /openapi)`)
+
+  // Crash recovery: requeue any card left mid-enrichment by a previous run.
+  sweepPending()
+    .then((n) => n > 0 && console.log(`[enrich] resumed ${n} pending card(s)`))
+    .catch((e) => console.error('[enrich] sweep failed:', e))
 }

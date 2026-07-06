@@ -1,0 +1,66 @@
+# The ONE deployment definition for mymind-api (self-hosted, Coolify/Hetzner byoa box).
+# This file in git is the single source of truth — Coolify pulls it and executes it;
+# nothing is hand-started with `docker run`.
+#
+#   surrealdb — canonical store (data + identity). NO published port: reachable only
+#               by `api` over the internal Docker network. Persists to the named
+#               volume `mymind-surreal-data` (RocksDB at /data/mymind.db).
+#   api       — the only public surface. Coolify/Traefik fronts it with a domain +
+#               Let's Encrypt TLS; it reaches Surreal at ws://surrealdb:8000/rpc.
+#
+# The nightly Supabase backup is a Coolify *scheduled task* (not a service):
+#   docker compose exec api bun run backup
+#
+# Secrets (SURREAL_PASS, CEREBRAS_API_KEY, NVIDIA_NIM_API_KEY, SUPABASE_SERVICE_ROLE_KEY,
+# CORS_ORIGINS) are set in Coolify's environment, never committed.
+
+services:
+  surrealdb:
+    image: surrealdb/surrealdb:latest
+    # Root is already provisioned and persisted in the RocksDB store, so `start`
+    # takes no --user/--pass (passing them makes SurrealDB refuse to start on an
+    # already-initialized store). The API authenticates with SURREAL_USER/PASS.
+    command:
+      - start
+      - --log
+      - info
+      - rocksdb:/data/mymind.db
+    volumes:
+      - surreal-data:/data
+    restart: unless-stopped
+    # Intentionally NO `ports:` — the database is private to the internal network.
+
+  api:
+    build: .
+    environment:
+      PORT: 3000
+      SURREAL_URL: ws://surrealdb:8000/rpc
+      SURREAL_NS: ${SURREAL_NS:-mymind}
+      SURREAL_DB: ${SURREAL_DB:-mymind}
+      SURREAL_USER: ${SURREAL_USER:-root}
+      SURREAL_PASS: ${SURREAL_PASS:-root}
+      # Enrichment provider chain: Cerebras (primary) -> NVIDIA NIM (fallback) ->
+      # deterministic heuristic (credential-free). Configured primary wins.
+      CEREBRAS_BASE: ${CEREBRAS_BASE:-https://api.cerebras.ai/v1}
+      CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
+      CEREBRAS_MODEL: ${CEREBRAS_MODEL:-gemma-4-31b}
+      NVIDIA_NIM_BASE: ${NVIDIA_NIM_BASE:-https://integrate.api.nvidia.com/v1}
+      NVIDIA_NIM_API_KEY: ${NVIDIA_NIM_API_KEY:-}
+      NVIDIA_NIM_MODEL: ${NVIDIA_NIM_MODEL:-moonshotai/kimi-k2.6}
+      # Cross-origin allowlist for browser shells (comma-separated origins). Empty
+      # → no browser origin allowed (native/phone bearer clients are unaffected).
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+    depends_on:
+      - surrealdb
+    restart: unless-stopped
+    # Coolify maps its HTTPS proxy to this container port.
+    expose:
+      - "3000"
+
+volumes:
+  # Fixed name (no compose project prefix) so the deploy ADOPTS the existing live
+  # corpus volume rather than creating an empty new one. Data-preserving by design.
+  surreal-data:
+    name: mymind-surreal-data

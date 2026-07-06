@@ -1,5 +1,5 @@
 import { treaty } from '@elysiajs/eden'
-import type { App } from './index'
+import type { App } from './app'
 
 // The TS client. Next/Nuxt/Redwood import THIS (zero codegen — types flow
 // straight from the server's `App` type). Swift/PHP don't use this; they

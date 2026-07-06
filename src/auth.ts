@@ -14,7 +14,9 @@ export class Unauthorized extends Error {
 
 export const auth = new Elysia({ name: 'auth' })
   .error({ UNAUTHORIZED: Unauthorized })
-  .onError(({ code, status }) => {
+  // `as: 'scoped'` so the mapping propagates to the route groups that `.use(auth)`
+  // — otherwise an Unauthorized thrown in the scoped derive surfaces as a 500.
+  .onError({ as: 'scoped' }, ({ code, status }) => {
     if (code === 'UNAUTHORIZED') return status(401, { error: 'unauthorized' })
   })
   .derive({ as: 'scoped' }, async ({ headers }) => {

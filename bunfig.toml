@@ -1,0 +1,7 @@
+[test]
+# Spin up an ephemeral in-memory SurrealDB (port 8100) and import the schema once
+# per `bun test` run, then point the API's connection env at it. Integration tests
+# (fold, search, routes) then run against a real database, isolated from the live
+# :8000 stack. The Surreal JS SDK is pure JS/WebSocket — no native addon — so the
+# runner's exit code stays honest (unlike onnxruntime; see src/embed.smoke.ts).
+preload = ["./src/test/setup.ts"]

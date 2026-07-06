@@ -40,6 +40,9 @@ function toRow(c: SupaCard) {
     id: new RecordId('card', c.id),
     user_id: c.user_id, type: c.type,
     tags: c.tags ?? [], metadata: c.metadata ?? {},
+    // Imported corpus is already titled/tagged — mark it 'done' so the boot
+    // sweep doesn't re-enrich ~3k existing cards.
+    enrichment_status: 'done',
     created_at: new Date(c.created_at), updated_at: new Date(c.updated_at)
   }
   if (c.title != null) row.title = c.title

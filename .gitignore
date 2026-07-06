@@ -5,3 +5,8 @@ node_modules/
 dist/
 .DS_Store
 bun.lockb
+.fastembed_cache/
+local_cache/
+backups/
+history.txt
+._*

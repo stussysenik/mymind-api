@@ -1,0 +1,44 @@
+# byoa-box runtime overlay — auto-merges with compose.yaml on the Hetzner box.
+#
+# Keeps the portable base (compose.yaml) clean while carrying the box-specific
+# wiring that makes the stack PUBLIC + self-healing + client-compatible:
+#   • container_name    — the client resolves the API at http://mymind-api:3000,
+#                         so the recreated container must keep that exact name.
+#   • external mymind-net — the shared network the client, Surreal, AND the Coolify
+#                         Traefik proxy all sit on; joining it makes the API both
+#                         reachable by the client and routable by the proxy.
+#   • traefik labels    — publish the API over HTTPS on an sslip.io magic domain
+#                         (zero DNS) with a real Let's Encrypt cert, http→https.
+#
+# Local dev does NOT use compose (`bun run dev` hits a local Surreal), so the
+# external network requirement here never affects local work.
+
+services:
+  surrealdb:
+    container_name: mymind-surreal
+    networks: [mymind-net]
+    # The existing mymind-surreal-data volume is root-owned (created by the prior
+    # hand-started container). The image now defaults to `nonroot`, which can't
+    # write those files — so run as root here to match the volume on this box.
+    user: "0:0"
+
+  api:
+    image: mymind-api:local
+    container_name: mymind-api
+    networks: [mymind-net]
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.mymind-api-http.entryPoints: http
+      traefik.http.routers.mymind-api-http.rule: "Host(`api.178.105.136.131.sslip.io`)"
+      traefik.http.routers.mymind-api-http.middlewares: redirect-to-https
+      traefik.http.middlewares.redirect-to-https.redirectscheme.scheme: https
+      traefik.http.routers.mymind-api-https.entryPoints: https
+      traefik.http.routers.mymind-api-https.rule: "Host(`api.178.105.136.131.sslip.io`)"
+      traefik.http.routers.mymind-api-https.tls: "true"
+      traefik.http.routers.mymind-api-https.tls.certresolver: letsencrypt
+      traefik.http.routers.mymind-api-https.service: mymind-api-svc
+      traefik.http.services.mymind-api-svc.loadbalancer.server.port: "3000"
+
+networks:
+  mymind-net:
+    external: true
