@@ -1,11 +1,13 @@
 node_modules/
 .env
+!.env
 .env.local
 *.log
 dist/
 .DS_Store
 bun.lockb
 .fastembed_cache/
+.surreal-data/
 local_cache/
 backups/
 history.txt
