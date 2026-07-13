@@ -21,14 +21,70 @@ const corsOrigins = (process.env.CORS_ORIGINS ?? '')
   .map((o) => o.trim())
   .filter(Boolean)
 
+// `@elysiajs/openapi` (1.4.15) emits two things a compliant OpenAPI parser cannot
+// consume. Both are fixed here, on the way out, so the served document is valid for
+// every generated client (Swift, PHP) without changing a single route.
+//
+//  1. A model referenced INSIDE an object or array gets a bare `{ $ref: 'Card' }`
+//     instead of a JSON pointer; only a top-level reference is emitted correctly.
+//     A bare ref is unresolvable and the document is rejected outright.
+//
+//  2. A nullable field is emitted as BOTH the 3.0 `nullable: true` keyword and a
+//     3.1 `anyOf: [{type: 'x'}, {type: 'null'}]` union. No version accepts that
+//     pair. swift-openapi-generator resolves it by skipping the property entirely —
+//     so `title`, `content`, `url`, `image_url`, `deleted_at` and `archived_at`
+//     silently vanished from the generated `Card`. Collapse the union into 3.1's
+//     type-array form (`type: ['string', 'null']`), which generators render as a
+//     plain optional.
+const isNullBranch = (b: unknown): boolean =>
+  typeof b === 'object' && b !== null && (b as { type?: unknown }).type === 'null'
+
+const toCompliantSchema = (node: unknown): unknown => {
+  if (Array.isArray(node)) return node.map(toCompliantSchema)
+  if (node === null || typeof node !== 'object') return node
+
+  const out = Object.fromEntries(
+    Object.entries(node as Record<string, unknown>).map(([k, v]) => [
+      k,
+      k === '$ref' && typeof v === 'string' && !v.startsWith('#')
+        ? `#/components/schemas/${v}`
+        : toCompliantSchema(v),
+    ])
+  ) as Record<string, unknown>
+
+  // `nullable` is a 3.0 keyword with no meaning in 3.1; nullability rides on `type`.
+  delete out.nullable
+
+  const branches = out.anyOf
+  if (Array.isArray(branches) && branches.some(isNullBranch)) {
+    const real = branches.filter((b) => !isNullBranch(b))
+    const only = real[0] as Record<string, unknown> | undefined
+
+    if (real.length === 1 && only && typeof only.type === 'string') {
+      const { anyOf: _discarded, ...siblings } = out
+      return { ...only, ...siblings, type: [only.type, 'null'] }
+    }
+  }
+
+  return out
+}
+
 export const app = new Elysia()
   .use(cors({
     origin: corsOrigins.length > 0 ? corsOrigins : false,
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization'],
   }))
+  .onAfterHandle({ as: 'global' }, async ({ path, response }) => {
+    if (path !== '/openapi/json') return
+    return toCompliantSchema(response instanceof Response ? await response.json() : response)
+  })
   .use(openapi({
     documentation: {
+      // 3.1.0, not 3.0.x: Elysia expresses nullable fields as `{ type: 'null' }`
+      // inside `anyOf`, which is only legal from 3.1. Declaring 3.0.3 made the
+      // document fail to parse in every compliant generator.
+      openapi: '3.1.0',
       info: { title: 'mymind-api', version: '0.1.0', description: 'Shared data spine for the mymind constellation.' }
     }
   }))

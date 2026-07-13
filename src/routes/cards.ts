@@ -1,7 +1,8 @@
 import { Elysia, t } from 'elysia'
 import type { Surreal } from 'surrealdb'
 import { auth } from '../auth'
-import { CardSchema, CardListQuery, CardCreate, CardPatch, type Card } from '../types'
+import { CardListQuery, CardCreate, CardPatch, type Card } from '../types'
+import { models } from '../models'
 import { enqueueEnrichment, enqueueReembed } from '../enrich/queue'
 import { dupeKey, foldGroup } from '../dedupe'
 import { knn, pickCanonical, hydrate } from '../semantic'
@@ -27,6 +28,7 @@ const NotFound = t.Object({ error: t.String() })
 
 export const cards = new Elysia({ prefix: '/cards', tags: ['cards'] })
   .use(auth)
+  .use(models)
 
   .get('/', async ({ db, query }) => {
     const { view = 'active', type, tag, limit = 50, offset = 0, fold = 1 } = query
@@ -48,7 +50,7 @@ export const cards = new Elysia({ prefix: '/cards', tags: ['cards'] })
     return { cards: (res[0] ?? []).map(toCard), total: res[1]?.[0]?.count ?? 0 }
   }, {
     query: CardListQuery,
-    response: t.Object({ cards: t.Array(CardSchema), total: t.Number() })
+    response: t.Object({ cards: t.Array(t.Ref('Card')), total: t.Number() })
   })
 
   .get('/:id', async ({ db, params, status }) => {
@@ -57,7 +59,7 @@ export const cards = new Elysia({ prefix: '/cards', tags: ['cards'] })
     return card ? toCard(card as Record<string, unknown>) : status(404, { error: 'not found' })
   }, {
     params: t.Object({ id: t.String() }),
-    response: { 200: CardSchema, 404: NotFound }
+    response: { 200: t.Ref('Card'), 404: NotFound }
   })
 
   // Nearest ACTIVE CANONICAL cards to this card's stored vector, excluding itself
@@ -76,7 +78,7 @@ export const cards = new Elysia({ prefix: '/cards', tags: ['cards'] })
   }, {
     params: t.Object({ id: t.String() }),
     query: t.Object({ k: t.Optional(t.Numeric({ default: 8, maximum: 50 })) }),
-    response: { 200: t.Object({ cards: t.Array(CardSchema) }), 404: NotFound }
+    response: { 200: t.Object({ cards: t.Array(t.Ref('Card')) }), 404: NotFound }
   })
 
   // A card's duplicate group (canonical first), for the inspector's stack strip.
@@ -99,7 +101,7 @@ export const cards = new Elysia({ prefix: '/cards', tags: ['cards'] })
     return { cards: (members[0] ?? []).map(toCard) }
   }, {
     params: t.Object({ id: t.String() }),
-    response: { 200: t.Object({ cards: t.Array(CardSchema) }), 404: NotFound }
+    response: { 200: t.Object({ cards: t.Array(t.Ref('Card')) }), 404: NotFound }
   })
 
   .post('/', async ({ db, body }) => {
@@ -138,7 +140,7 @@ export const cards = new Elysia({ prefix: '/cards', tags: ['cards'] })
       text: body.content ?? null,
     })
     return card
-  }, { body: CardCreate, response: CardSchema })
+  }, { body: CardCreate, response: t.Ref('Card') })
 
   .patch('/:id', async ({ db, params, body }) => {
     // Read current url (PATCH never changes it) + dupe_key so grouping can be

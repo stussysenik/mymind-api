@@ -1,6 +1,7 @@
 import { Elysia, t } from 'elysia'
 import { auth } from '../auth'
-import { CardSchema, type Card } from '../types'
+import { type Card } from '../types'
+import { models } from '../models'
 import { toCard } from '../serialize'
 import { embedOne } from '../embed'
 import { knn, pickCanonical, hydrate } from '../semantic'
@@ -15,6 +16,7 @@ const CAP = 60
 
 export const search = new Elysia({ prefix: '/search', tags: ['search'] })
   .use(auth)
+  .use(models)
   .get('/', async ({ db, query }) => {
     const q = query.q
 
@@ -42,5 +44,5 @@ export const search = new Elysia({ prefix: '/search', tags: ['search'] })
     return { cards: [...exact, ...semantic].slice(0, CAP), exact_ids: [...exactIds] }
   }, {
     query: t.Object({ q: t.String({ minLength: 1 }) }),
-    response: t.Object({ cards: t.Array(CardSchema), exact_ids: t.Array(t.String()) })
+    response: t.Object({ cards: t.Array(t.Ref('Card')), exact_ids: t.Array(t.String()) })
   })

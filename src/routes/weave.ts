@@ -1,7 +1,8 @@
 import { Elysia, t } from 'elysia'
 import { RecordId } from 'surrealdb'
 import { auth } from '../auth'
-import { CardSchema, type Card } from '../types'
+import { type Card } from '../types'
+import { models } from '../models'
 import { weaveCards } from '../enrich/llm'
 import { enqueueReembed } from '../enrich/queue'
 import { dupeKey, foldGroup } from '../dedupe'
@@ -16,6 +17,7 @@ const Err = t.Object({ error: t.String() })
 
 export const weave = new Elysia({ prefix: '/weave', tags: ['weave'] })
   .use(auth)
+  .use(models)
   .post('/', async ({ db, body, status }) => {
     const ids = body.card_ids
     // Fetch on the caller's connection — record permissions enforce ownership, so
@@ -60,5 +62,5 @@ export const weave = new Elysia({ prefix: '/weave', tags: ['weave'] })
       card_ids: t.Array(t.String(), { minItems: 2, maxItems: 12 }),
       intent: t.Optional(t.String()),
     }),
-    response: { 200: CardSchema, 422: Err, 502: Err }
+    response: { 200: t.Ref('Card'), 422: Err, 502: Err }
   })
