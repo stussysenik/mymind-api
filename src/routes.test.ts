@@ -157,7 +157,34 @@ describe('POST /weave', () => {
   })
 })
 
-// ── 2.6 OpenAPI regenerates clean ────────────────────────────────────────────
+// ── 2.6 Semantic edges reach record-owned users ──────────────────────────────
+// The write path (system connection, owner-scoped KNN) and the read path
+// (GET /v1/graph under record permissions) in one loop. Guards the seam that
+// once silently wrote zero edges for every native-signup user: linkSemantic
+// passed a bare-string owner id, which never equals a record<user> user_id.
+describe('semantic edges', () => {
+  let db: Surreal, token: string
+  beforeAll(async () => { ({ db, token } = await newSession()) })
+  afterAll(async () => { await db.close() })
+
+  test('re-embed materializes an edge to the nearest neighbour, visible in /graph', async () => {
+    const neighbourText = 'bauhaus modernist poster design school'
+    await seedCard(db, { type: 'note', content: neighbourText, embedding: fakeVec(neighbourText) })
+    const a = await seedCard(db, { type: 'note', content: 'bauhaus modernist poster design' })
+
+    const { reembedCard } = await import('./enrich/queue')
+    await reembedCard(a)
+
+    const r = await call('GET', '/v1/graph', token)
+    expect(r.status).toBe(200)
+    const semantic = r.body.edges.filter((e: any) => e.kind === 'semantic')
+    expect(semantic).toHaveLength(1)
+    expect(semantic[0].in).toBe(a)
+    expect(semantic[0].weight).toBeGreaterThanOrEqual(0.62)
+  })
+})
+
+// ── 2.7 OpenAPI regenerates clean ────────────────────────────────────────────
 test('OpenAPI document builds', async () => {
   const res = await app.handle(new Request('http://localhost/openapi/json'))
   expect(res.status).toBe(200)

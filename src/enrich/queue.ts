@@ -145,14 +145,17 @@ async function runJob(job: EnrichJob): Promise<void> {
 }
 
 // Refresh a card's semantic edges, looking up its owner + dupe_key first so the
-// KNN is scoped to that user and its own group is excluded.
+// KNN is scoped to that user and its own group is excluded. The owner is passed
+// AS STORED — `user_id` is `record<user> | string`, and stripping a record to its
+// bare string makes the KNN's `user_id = $owner` match nothing (string never
+// equals record), which silently wrote zero edges for every native-signup user.
 async function linkSemantic(db: Surreal, id: RecordId, vector: number[]): Promise<void> {
-  const res = await db.query<[Array<{ user_id: unknown; dupe_key?: string | null }>]>(
+  const res = await db.query<[Array<{ user_id: string | RecordId; dupe_key?: string | null }>]>(
     'SELECT user_id, dupe_key FROM $id', { id }
   )
   const row = res[0]?.[0]
   if (!row) return
-  await refreshSemanticEdges(db, id, vector, bareId(row.user_id), row.dupe_key ?? null)
+  await refreshSemanticEdges(db, id, vector, row.user_id, row.dupe_key ?? null)
 }
 
 // Recompute one card's embedding + semantic edges from its CURRENT text — used by
