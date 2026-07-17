@@ -1,0 +1,30 @@
+name: ci
+
+# The gate mymind-api pushes through before it can ship (WS6.3): the same two checks
+# that stand between local work and a commit — the types agree, and the 37 tests pass.
+# On PRs, and on the merges that land them; a feature-branch push with an open PR is
+# already covered by the PR run, so it is not run twice.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # Pinned to the version the code is written and tested against, so CI green
+          # means the same thing a clean local run does.
+          bun-version: 1.3.14
+
+      # --frozen-lockfile: CI installs exactly what bun.lock records, or it fails. A
+      # dependency that drifted since the lockfile was written is news, not a silent fix.
+      - run: bun install --frozen-lockfile
+
+      - run: bun run typecheck
+
+      - run: bun test
