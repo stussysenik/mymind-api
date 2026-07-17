@@ -6,6 +6,7 @@ import { cards } from './routes/cards'
 import { search } from './routes/search'
 import { graph } from './routes/graph'
 import { weave } from './routes/weave'
+import { publicRoutes } from './routes/public'
 
 // The Elysia app — the pure type contract, with NO runtime bootstrap. Eden
 // clients import `App` from here (via ./client), so they never drag the server's
@@ -91,7 +92,7 @@ export const app = new Elysia()
   .get('/health', () => ({ status: 'ok' }), {
     response: t.Object({ status: t.String() })
   })
-  .group('/v1', (a) => a.use(authRoutes).use(cards).use(search).use(graph).use(weave))
+  .group('/v1', (a) => a.use(authRoutes).use(cards).use(search).use(graph).use(weave).use(publicRoutes))
 
 // Eden consumers import this type; it never ships JS, only the inferred contract.
 export type App = typeof app

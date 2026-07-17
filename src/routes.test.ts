@@ -3,6 +3,7 @@ import type { Surreal } from 'surrealdb'
 import { newSession, seedCard } from './test/harness'
 import { fakeVec } from './test/fakevec'
 import { foldGroup } from './dedupe'
+import { bareId } from './serialize'
 import * as realEmbed from './embed'
 
 // Mock ONLY the two functions that would load the real ONNX model (which corrupts
@@ -191,4 +192,103 @@ test('OpenAPI document builds', async () => {
   const doc = await res.json()
   expect(doc.paths['/v1/weave/']).toBeTruthy()
   expect(doc.paths['/v1/cards/{id}/similar']).toBeTruthy()
+})
+
+// ── WS2 public guest door (open-guest-door) ──────────────────────────────────
+// The one place the record-permission convention is suspended: public routes run
+// on the SYSTEM connection and MUST hand-scope every query to SHOWCASE_USER_ID.
+// These tests pin the door open for the showcase owner and shut for everyone else.
+describe('public guest door', () => {
+  let owner: Awaited<ReturnType<typeof newSession>>
+  let stranger: Awaited<ReturnType<typeof newSession>>
+  let showcaseId: string
+  let ownerNoteId: string
+  let strangerCardId: string
+  const prevShowcase = process.env.SHOWCASE_USER_ID
+
+  beforeAll(async () => {
+    owner = await newSession()
+    stranger = await newSession()
+    // Owner's active corpus: a note (semantic marker) + an article (exact marker).
+    ownerNoteId = await seedCard(owner.db, { type: 'note', title: 'showcase alpha', content: 'gamma delta epsilon', embedding: fakeVec('alpha beta guest') })
+    await seedCard(owner.db, { type: 'article', url: 'https://showcase.test/x', title: 'zzpublicmarker headline', content: 'body copy', embedding: fakeVec('unrelated guest words') })
+    // Inactive cards that must never reach the showcase.
+    await seedCard(owner.db, { type: 'note', content: 'archived stock', archived_at: new Date() })
+    await seedCard(owner.db, { type: 'note', content: 'deleted stock', deleted_at: new Date() })
+    // A different user's card — the leak the security scenario guards against.
+    strangerCardId = await seedCard(stranger.db, { type: 'note', title: 'strangers secret', content: 'private' })
+
+    const uid = await owner.db.query<[Array<{ user_id: unknown }>]>(
+      'SELECT user_id FROM type::record(string::concat("card:", $id))', { id: ownerNoteId }
+    )
+    showcaseId = `user:${bareId(uid[0]![0]!.user_id)}`
+    process.env.SHOWCASE_USER_ID = showcaseId
+  })
+  afterAll(async () => {
+    if (prevShowcase === undefined) delete process.env.SHOWCASE_USER_ID
+    else process.env.SHOWCASE_USER_ID = prevShowcase
+    await owner.db.close(); await stranger.db.close()
+  })
+
+  test('guest feed: owner active cards only, no auth, no embeddings', async () => {
+    const r = await call('GET', '/v1/public/feed')
+    expect(r.status).toBe(200)
+    expect(r.body.total).toBe(2) // 2 active; archived + deleted excluded
+    expect(r.body.cards).toHaveLength(2)
+    expect(r.body.cards.every((c: any) => c.embedding === undefined)).toBe(true)
+    const contents = r.body.cards.map((c: any) => c.content)
+    expect(contents).not.toContain('archived stock')
+    expect(contents).not.toContain('deleted stock')
+  })
+
+  test('guest search: showcase-scoped, exact pinned, no embeddings, no stranger cards', async () => {
+    const exact = await call('GET', '/v1/public/search?q=zzpublicmarker')
+    expect(exact.status).toBe(200)
+    expect(exact.body.exact_ids.length).toBeGreaterThanOrEqual(1)
+    expect(exact.body.cards[0].id).toBe(exact.body.exact_ids[0])
+    expect(exact.body.cards.every((c: any) => c.embedding === undefined)).toBe(true)
+    expect(exact.body.cards.find((c: any) => c.title === 'strangers secret')).toBeUndefined()
+  })
+
+  test('guest card detail: an owner card returns without embedding', async () => {
+    const r = await call('GET', `/v1/public/cards/${ownerNoteId}`)
+    expect(r.status).toBe(200)
+    expect(r.body.id).toBe(ownerNoteId)
+    expect(r.body.embedding).toBeUndefined()
+  })
+
+  test('no cross-user leak: a stranger card id 404s', async () => {
+    const r = await call('GET', `/v1/public/cards/${strangerCardId}`)
+    expect(r.status).toBe(404)
+  })
+
+  test('no write surface: a non-GET under /v1/public is not routable', async () => {
+    // Handle directly: an unrouted POST yields Elysia's plain-text 404, which the
+    // JSON-parsing `call` helper can't read — the point is only that no route exists.
+    const res = await app.handle(new Request('http://localhost/v1/public/feed', { method: 'POST' }))
+    expect([404, 405]).toContain(res.status)
+  })
+
+  test('unconfigured showcase: every public route 404s', async () => {
+    delete process.env.SHOWCASE_USER_ID
+    expect((await call('GET', '/v1/public/feed')).status).toBe(404)
+    expect((await call('GET', `/v1/public/cards/${ownerNoteId}`)).status).toBe(404)
+    expect((await call('GET', '/v1/public/search?q=alpha')).status).toBe(404)
+    process.env.SHOWCASE_USER_ID = showcaseId
+  })
+
+  test('rate limit: burst beyond the window → 429; authed routes unaffected', async () => {
+    const prevLimit = process.env.PUBLIC_RATE_LIMIT
+    process.env.PUBLIC_RATE_LIMIT = '3'
+    const burst = () => app.handle(new Request('http://localhost/v1/public/feed', {
+      headers: { 'x-forwarded-for': '203.0.113.9' },
+    }))
+    let last = 0
+    for (let i = 0; i < 5; i++) last = (await burst()).status
+    expect(last).toBe(429)
+    // The authenticated surface has no public limiter and is unaffected.
+    expect((await call('GET', '/v1/cards', owner.token)).status).toBe(200)
+    if (prevLimit === undefined) delete process.env.PUBLIC_RATE_LIMIT
+    else process.env.PUBLIC_RATE_LIMIT = prevLimit
+  })
 })
